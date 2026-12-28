@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Art Finder</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <style>
   body{margin:0;font-family:Georgia,serif;background:#f7f4ee;color:#222}
   main{max-width:640px;margin:0 auto;padding:24px 16px}
@@ -18,6 +20,8 @@
   a{color:#7a2e1f}
   .saved{border-top:1px solid #eee;padding-top:12px;margin-top:12px}
   .saved img{width:120px;margin:0 0 8px}
+  #map{height:320px;margin-top:12px;border-radius:8px;z-index:0}
+  #map img{max-width:none;margin:0;border-radius:0}
   p{line-height:1.5}
 </style>
 </head>
@@ -44,6 +48,7 @@
   <section class="card">
     <h2>My saved artworks</h2>
     <small>Saved only in this browser. Clearing site data deletes them.</small>
+    <div id="map" hidden></div>
     <div id="saved"></div>
   </section>
 </main>
@@ -152,7 +157,16 @@ async function verify(art) {
     const label = q => labels[q]?.labels?.en?.value || "";
     const surname = plain(art.artist).split(" ").pop();
     if (!creators.some(q => plain(label(q)).includes(surname))) continue;
-    return { museums: holders.map(label).filter(Boolean), summary: page.extract, url: page.fullurl };
+    // Find where the museum is, for the map
+    let place = null;
+    try {
+      const museums = await entities(holders.slice(0, 50), "claims");
+      for (const q of holders) {
+        const at = museums[q]?.claims?.P625?.[0]?.mainsnak?.datavalue?.value;
+        if (at && label(q)) { place = { name: label(q), lat: at.latitude, lon: at.longitude }; break; }
+      }
+    } catch {}
+    return { museums: holders.map(label).filter(Boolean), place, summary: page.extract, url: page.fullurl };
   }
   return null;
 }
@@ -187,32 +201,84 @@ function thumbnail() {
   return canvas.toDataURL("image/jpeg", 0.8);
 }
 
+let map, pins;
+
+// Saves made before grouping only have the museum sentence
+function museumOf(item) {
+  if (item.museum) return item.museum;
+  const name = (item.museumLine || "").replace(/^[^:]*: /, "").split(/[;,]/)[0];
+  if (!name || name === "Unknown") return "Museum unknown";
+  return item.museumLine.includes("not verified") ? name + " (unverified)" : name;
+}
+
+function renderMap(list) {
+  const placed = list.filter(item => item.place);
+  $("map").hidden = !placed.length || !window.L;
+  if ($("map").hidden) return;
+  if (!map) {
+    map = L.map("map");
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19, attribution: "&copy; OpenStreetMap contributors"
+    }).addTo(map);
+    pins = L.layerGroup().addTo(map);
+  }
+  map.invalidateSize();
+  pins.clearLayers();
+  const museums = new Map();
+  for (const item of placed) {
+    const name = museumOf(item);
+    if (!museums.has(name)) museums.set(name, []);
+    museums.get(name).push(item);
+  }
+  const points = [];
+  for (const [name, items] of museums) {
+    const point = [items[0].place.lat, items[0].place.lon];
+    points.push(point);
+    const popup = document.createElement("div");
+    add("strong", name, popup);
+    for (const item of items) add("div", item.title, popup);
+    L.circleMarker(point, { radius: 9, color: "#7a2e1f", fillOpacity: 0.8 })
+      .bindPopup(popup).addTo(pins);
+  }
+  map.fitBounds(points, { padding: [30, 30], maxZoom: 12 });
+}
+
 function renderSaved() {
   const list = loadSaved();
   $("saved").replaceChildren();
   if (!list.length) add("p", "Nothing saved yet.", $("saved"));
+  const groups = new Map();
   for (const item of list) {
-    const box = add("div", "", $("saved"));
-    box.className = "saved";
-    const img = add("img", "", box);
-    img.src = item.image;
-    img.alt = item.title;
-    const details = add("details", "", box);
-    add("summary", item.title + (item.artist ? " by " + item.artist : ""), details);
-    add("p", item.museumLine, details);
-    add("p", item.history, details);
-    add("small", "History written by AI. It can be wrong.", details);
-    if (item.url) {
-      const link = add("a", "Wikipedia article", add("p", "", details));
-      link.href = item.url;
-      link.target = "_blank";
-      link.rel = "noopener";
-    }
-    add("button", "Remove", box).addEventListener("click", () => {
-      storeSaved(loadSaved().filter(x => x.id !== item.id));
-      renderSaved();
-    });
+    const name = museumOf(item);
+    if (!groups.has(name)) groups.set(name, []);
+    groups.get(name).push(item);
   }
+  for (const name of [...groups.keys()].sort((x, y) => x.localeCompare(y))) {
+    add("h3", `${name} (${groups.get(name).length})`, $("saved"));
+    for (const item of groups.get(name)) {
+      const box = add("div", "", $("saved"));
+      box.className = "saved";
+      const img = add("img", "", box);
+      img.src = item.image;
+      img.alt = item.title;
+      const details = add("details", "", box);
+      add("summary", item.title + (item.artist ? " by " + item.artist : ""), details);
+      add("p", item.museumLine, details);
+      add("p", item.history, details);
+      add("small", "History written by AI. It can be wrong.", details);
+      if (item.url) {
+        const link = add("a", "Wikipedia article", add("p", "", details));
+        link.href = item.url;
+        link.target = "_blank";
+        link.rel = "noopener";
+      }
+      add("button", "Remove", box).addEventListener("click", () => {
+        storeSaved(loadSaved().filter(x => x.id !== item.id));
+        renderSaved();
+      });
+    }
+  }
+  renderMap(list);
 }
 
 function addSaveButton(art, found) {
@@ -224,7 +290,10 @@ function addSaveButton(art, found) {
     const list = loadSaved();
     const same = x => x.title === art.title && x.artist === art.artist;
     if (!list.some(same)) {
-      list.unshift({ id: Date.now(), title: art.title, artist: art.artist, museumLine,
+      const museum = found?.museums.length
+        ? found.place?.name || found.museums[0]
+        : art.museum ? art.museum + " (unverified)" : "Museum unknown";
+      list.unshift({ id: Date.now(), museum, place: found?.place || null, title: art.title, artist: art.artist, museumLine,
         history: art.history, url: found?.url || "", image: thumbnail() });
       if (!storeSaved(list)) {
         button.textContent = "Couldn't save: browser storage is full or blocked";

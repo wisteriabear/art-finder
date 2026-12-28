@@ -21,6 +21,8 @@ Create a key at https://aistudio.google.com/api-keys and paste it into the site'
 ## Saved artworks
 Press **Save artwork** to keep a result. Saves stay in that browser only and don't sync between devices.
 
+Saved works are grouped by museum. The map shows verified museums that have coordinates in Wikidata, using Leaflet and OpenStreetMap. Works saved before this update are grouped but not pinned; remove and save them again to add a pin.
+
 ## Limits
 - Free Gemini use has rate limits, and Google may use uploads to improve its products.
 - Lesser-known works may not be recognized or may be misidentified.
