@@ -48,6 +48,10 @@
   <section class="card">
     <h2>My saved artworks</h2>
     <small>Saved only in this browser. Clearing site data deletes them.</small>
+    <button id="backup">Back up to a file</button>
+    <p><label for="restore">Restore from a backup file:</label>
+    <input id="restore" type="file" accept=".json,application/json"></p>
+    <p id="backupStatus" role="status"></p>
     <div id="map" hidden></div>
     <div id="saved"></div>
   </section>
@@ -337,6 +341,62 @@ function show(art, found) {
   }
   addSaveButton(art, found);
 }
+
+// Backup and restore
+$("backup").addEventListener("click", () => {
+  const list = loadSaved();
+  if (!list.length) { $("backupStatus").textContent = "Nothing to back up yet."; return; }
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([JSON.stringify(list)], { type: "application/json" }));
+  link.download = `art-finder-backup-${new Date().toLocaleDateString("en-CA")}.json`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+  $("backupStatus").textContent = `Backup of ${list.length} saved. Check your downloads.`;
+});
+
+// Copy only the expected fields, so a bad file can't break the page
+function cleanItem(x) {
+  if (!x || typeof x.title !== "string" || !x.title) return null;
+  const text = v => typeof v === "string" ? v : "";
+  const p = x.place;
+  return {
+    id: Number.isFinite(x.id) ? x.id : Date.now() + Math.random(),
+    title: x.title, artist: text(x.artist), history: text(x.history),
+    museum: text(x.museum), museumLine: text(x.museumLine),
+    place: p && Number.isFinite(p.lat) && Math.abs(p.lat) <= 90 && Number.isFinite(p.lon) && Math.abs(p.lon) <= 180
+      ? { name: text(p.name), lat: p.lat, lon: p.lon } : null,
+    url: text(x.url).startsWith("https://en.wikipedia.org/") ? x.url : "",
+    image: text(x.image).startsWith("data:image/") ? x.image : ""
+  };
+}
+
+$("restore").addEventListener("change", async () => {
+  const file = $("restore").files[0];
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    if (!Array.isArray(data)) throw new Error();
+    const list = loadSaved();
+    const key = x => JSON.stringify([x.title, x.artist]);
+    const have = new Set(list.map(key));
+    let added = 0;
+    for (const item of data.map(cleanItem)) {
+      if (!item || have.has(key(item))) continue;
+      have.add(key(item));
+      list.push(item);
+      added++;
+    }
+    if (!storeSaved(list)) {
+      $("backupStatus").textContent = "Couldn't restore: browser storage is full or blocked.";
+    } else {
+      renderSaved();
+      $("backupStatus").textContent = `Restored ${added} artwork${added === 1 ? "" : "s"}.`;
+    }
+  } catch {
+    $("backupStatus").textContent = "That doesn't look like an Art Finder backup.";
+  }
+  $("restore").value = "";
+});
 
 renderSaved();
 
