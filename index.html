@@ -42,6 +42,7 @@
     <p><label for="file">Or choose a photo you already have:</label>
     <input id="file" type="file" accept="image/*"></p>
     <img id="preview" alt="Your photo" hidden>
+    <p id="notice" hidden><small>For ages 18 and over. Photos are sent to Google's AI, which may use them to improve its products, and people may review them. Don't upload personal photos.</small></p>
     <button id="go" disabled>Identify artwork</button>
     <p id="status" role="status"></p>
   </div>
@@ -61,12 +62,17 @@
 </main>
 
 <script>
+// Paste your Cloudflare Worker address between the quotes. Leave empty to use your own key.
+const PROXY_URL = "";
 const MODELS = ["gemini-3.8-flash", "gemini-3.5-flash-lite"]; // second one is the backup
 const $ = id => document.getElementById(id);
 let imageData = null;
 
 try { $("key").value = localStorage.getItem("geminiKey") || ""; } catch {}
-if (!$("key").value) $("setup").open = true;
+if (PROXY_URL) {
+  $("setup").hidden = true;
+  $("notice").hidden = false;
+} else if (!$("key").value) $("setup").open = true;
 $("key").addEventListener("input", () => {
   try { localStorage.setItem("geminiKey", $("key").value.trim()); } catch {}
 });
@@ -100,6 +106,17 @@ async function usePhoto(input) {
   } catch {
     $("status").textContent = "Couldn't open that image. Try a JPG or PNG.";
   }
+}
+
+async function askProxy() {
+  const res = await fetch(PROXY_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ image: imageData })
+  });
+  const body = await res.json();
+  if (!res.ok) throw new Error(body.error || "Request failed");
+  return body;
 }
 
 async function askGemini(key) {
@@ -410,7 +427,7 @@ renderSaved();
 
 $("go").addEventListener("click", async () => {
   const key = $("key").value.trim();
-  if (!key) {
+  if (!PROXY_URL && !key) {
     $("setup").open = true;
     $("status").textContent = "Add your API key first.";
     return;
@@ -419,7 +436,7 @@ $("go").addEventListener("click", async () => {
   $("result").hidden = true;
   $("status").textContent = "Looking closely…";
   try {
-    const art = await askGemini(key);
+    const art = PROXY_URL ? await askProxy() : await askGemini(key);
     let found = null;
     if (art.identified) {
       try { found = await verify(art); } catch {}
