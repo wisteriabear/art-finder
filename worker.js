@@ -7,7 +7,8 @@ const MODELS = ["gemini-3.8-flash", "gemini-3.5-flash-lite"];
 const BLOCKED = "AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL PL PT RO SK SI ES SE IS LI NO GB CH".split(" ");
 
 const PROMPT = `Identify the artwork in this photo. Reply with JSON only:
-{"identified": boolean, "title": string, "artist": string, "year": string, "museum": string, "city": string, "history": string, "confidence": "high"|"medium"|"low"}
+{"identified": boolean, "title": string, "artist": string, "year": string, "museum": string, "city": string, "history": string, "confidence": "high"|"medium"|"low", "fromLabel": boolean}
+If a museum label is readable in any photo, take the title, artist and year from it, set fromLabel and identified to true, and use the English title if you know it. If you don't know that work, say so in "history" and only explain what the label says.
 "history" is 4 to 6 sentences. If you do not recognize the specific work, set identified to false and use "history" to describe the style and likely period. Never guess a museum you are unsure of; use "".`;
 
 export default {
@@ -25,13 +26,18 @@ export default {
     if (request.headers.get("Origin") !== env.ALLOWED_ORIGIN) return fail(403, "This site isn't allowed.");
     if (BLOCKED.includes(request.cf?.country)) return fail(403, "Sorry, this service isn't available in your country.");
     if (!env.GEMINI_KEY || !env.LIMITS) return fail(500, "The server isn't set up yet.");
-    if (Number(request.headers.get("Content-Length")) > 3000000) return fail(413, "That photo is too large.");
+    if (Number(request.headers.get("Content-Length")) > 6000000) return fail(413, "Those photos are too large.");
 
-    let image;
-    try { ({ image } = await request.json()); } catch {}
-    if (typeof image !== "string" || !image.startsWith("/9j/") || image.length > 3000000) {
+    let image, label;
+    try { ({ image, label } = await request.json()); } catch {}
+    const isJpg = v => typeof v === "string" && v.startsWith("/9j/") && v.length <= 3000000;
+    if (!(image || label) || (image && !isJpg(image)) || (label && !isJpg(label))) {
       return fail(400, "Please send a JPG photo.");
     }
+    const parts = [];
+    const photo = data => ({ inline_data: { mime_type: "image/jpeg", data } });
+    if (image) parts.push({ text: "Photo of the artwork:" }, photo(image));
+    if (label) parts.push({ text: "Photo of the museum label:" }, photo(label));
 
     // Daily limits. Visitor addresses are scrambled before they are counted.
     const day = new Date().toISOString().slice(0, 10);
@@ -55,7 +61,7 @@ export default {
           method: "POST",
           headers: { "Content-Type": "application/json", "x-goog-api-key": env.GEMINI_KEY },
           body: JSON.stringify({
-            contents: [{ parts: [{ inline_data: { mime_type: "image/jpeg", data: image } }, { text: PROMPT }] }],
+            contents: [{ parts: [...parts, { text: PROMPT }] }],
             generationConfig: { responseMimeType: "application/json" }
           })
         });

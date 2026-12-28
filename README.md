@@ -37,6 +37,9 @@ Limits are 10 photos per visitor and 200 in total per day (days start at 00:00 U
 - Wikipedia and Wikidata are checked for a matching title and artist, to confirm the museum.
 - If there is no match, the museum is labeled as an unverified guess.
 
+## Label scanning
+Add a photo of the museum label, alone or with the artwork. Fill the frame with the label and avoid glare.
+
 ## Saved artworks
 Press **Save artwork** to keep a result. Saves stay in that browser only and don't sync between devices.
 

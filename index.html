@@ -15,6 +15,7 @@
   input{padding:10px;border:1px solid #bbb;border-radius:8px;background:#fff}
   button{padding:12px;border:0;border-radius:8px;background:#7a2e1f;color:#fff;cursor:pointer}
   button:disabled{opacity:.5;cursor:default}
+  [hidden]{display:none!important}
   img{display:block;max-width:100%;margin:12px auto 0;border-radius:8px}
   small{color:#666}
   a{color:#7a2e1f}
@@ -42,6 +43,12 @@
     <p><label for="file">Or choose a photo you already have:</label>
     <input id="file" type="file" accept="image/*"></p>
     <img id="preview" alt="Your photo" hidden>
+    <button id="snapLabel" type="button">Photograph the label (optional)</button>
+    <input id="labelCamera" type="file" accept="image/*" capture="environment" hidden>
+    <p><label for="labelFile">Or choose a label photo:</label>
+    <input id="labelFile" type="file" accept="image/*"></p>
+    <img id="labelPreview" alt="Your label photo" hidden>
+    <p><small>Use the artwork, its label, or both. Both should be of the same work.</small></p>
     <p id="notice" hidden><small>For ages 18 and over. Photos are sent to Google's AI, which may use them to improve its products, and people may review them. Don't upload personal photos.</small></p>
     <button id="go" disabled>Identify artwork</button>
     <p id="status" role="status"></p>
@@ -67,6 +74,8 @@ const PROXY_URL = "";
 const MODELS = ["gemini-3.8-flash", "gemini-3.5-flash-lite"]; // second one is the backup
 const $ = id => document.getElementById(id);
 let imageData = null;
+let labelData = null;
+let identified = false; // the next new photo then starts a fresh artwork
 
 try { $("key").value = localStorage.getItem("geminiKey") || ""; } catch {}
 if (PROXY_URL) {
@@ -80,16 +89,25 @@ $("key").addEventListener("input", () => {
 // Shrink the photo before sending it
 $("snap").addEventListener("click", () => $("camera").click());
 $("camera").addEventListener("change", () => usePhoto($("camera")));
+$("snapLabel").addEventListener("click", () => $("labelCamera").click());
+$("labelCamera").addEventListener("change", () => usePhoto($("labelCamera"), true));
+$("labelFile").addEventListener("change", () => usePhoto($("labelFile"), true));
 $("file").addEventListener("change", () => usePhoto($("file")));
 
-async function usePhoto(input) {
+async function usePhoto(input, isLabel = false) {
   const file = input.files[0];
   input.value = ""; // lets the same photo be picked again
-  imageData = null;
+  if (!file) return;
+  if (identified) {
+    imageData = labelData = null;
+    $("preview").hidden = $("labelPreview").hidden = true;
+    identified = false;
+  }
+  const preview = $(isLabel ? "labelPreview" : "preview");
+  if (isLabel) labelData = null; else imageData = null;
+  preview.hidden = true;
   $("go").disabled = true;
   $("result").hidden = true;
-  $("preview").hidden = true;
-  if (!file) return;
   try {
     const bmp = await createImageBitmap(file);
     const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
@@ -98,30 +116,39 @@ async function usePhoto(input) {
     canvas.height = Math.round(bmp.height * scale);
     canvas.getContext("2d").drawImage(bmp, 0, 0, canvas.width, canvas.height);
     const url = canvas.toDataURL("image/jpeg", 0.85);
-    imageData = url.split(",")[1];
-    $("preview").src = url;
-    $("preview").hidden = false;
-    $("go").disabled = false;
+    if (isLabel) labelData = url.split(",")[1]; else imageData = url.split(",")[1];
+    preview.src = url;
+    preview.hidden = false;
     $("status").textContent = "";
   } catch {
     $("status").textContent = "Couldn't open that image. Try a JPG or PNG.";
   }
+  $("go").disabled = !(imageData || labelData);
 }
 
 async function askProxy() {
   const res = await fetch(PROXY_URL, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ image: imageData })
+    body: JSON.stringify({ image: imageData, label: labelData })
   });
   const body = await res.json();
   if (!res.ok) throw new Error(body.error || "Request failed");
   return body;
 }
 
+function photoParts() {
+  const parts = [];
+  const photo = data => ({ inline_data: { mime_type: "image/jpeg", data } });
+  if (imageData) parts.push({ text: "Photo of the artwork:" }, photo(imageData));
+  if (labelData) parts.push({ text: "Photo of the museum label:" }, photo(labelData));
+  return parts;
+}
+
 async function askGemini(key) {
   const prompt = `Identify the artwork in this photo. Reply with JSON only:
-{"identified": boolean, "title": string, "artist": string, "year": string, "museum": string, "city": string, "history": string, "confidence": "high"|"medium"|"low"}
+{"identified": boolean, "title": string, "artist": string, "year": string, "museum": string, "city": string, "history": string, "confidence": "high"|"medium"|"low", "fromLabel": boolean}
+If a museum label is readable in any photo, take the title, artist and year from it, set fromLabel and identified to true, and use the English title if you know it. If you don't know that work, say so in "history" and only explain what the label says.
 "history" is 4 to 6 sentences. If you do not recognize the specific work, set identified to false and use "history" to describe the style and likely period. Never guess a museum you are unsure of; use "".`;
 
   let lastError;
@@ -130,7 +157,7 @@ async function askGemini(key) {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-goog-api-key": key },
       body: JSON.stringify({
-        contents: [{ parts: [{ inline_data: { mime_type: "image/jpeg", data: imageData } }, { text: prompt }] }],
+        contents: [{ parts: [...photoParts(), { text: prompt }] }],
         generationConfig: { responseMimeType: "application/json" }
       })
     });
@@ -221,7 +248,7 @@ function storeSaved(list) {
 }
 
 function thumbnail() {
-  const img = $("preview");
+  const img = $(imageData ? "preview" : "labelPreview");
   const scale = Math.min(1, 240 / Math.max(img.naturalWidth, img.naturalHeight));
   const canvas = document.createElement("canvas");
   canvas.width = Math.round(img.naturalWidth * scale);
@@ -344,6 +371,7 @@ function show(art, found) {
     return;
   }
   add("h2", art.title);
+  if (art.fromLabel) add("small", "Title and artist read from the label. Check them against it.");
   add("p", [art.artist, art.year].filter(Boolean).join(", "));
   if (found?.museums.length) {
     add("h3", "Museum or collection");
@@ -432,7 +460,8 @@ $("go").addEventListener("click", async () => {
     $("status").textContent = "Add your API key first.";
     return;
   }
-  $("go").disabled = $("file").disabled = $("snap").disabled = true;
+  const controls = ["go", "file", "snap", "labelFile", "snapLabel"];
+  controls.forEach(id => $(id).disabled = true);
   $("result").hidden = true;
   $("status").textContent = "Looking closely…";
   try {
@@ -442,11 +471,12 @@ $("go").addEventListener("click", async () => {
       try { found = await verify(art); } catch {}
     }
     show(art, found);
+    identified = true;
     $("status").textContent = "";
   } catch (err) {
     $("status").textContent = "Something went wrong: " + err.message;
   }
-  $("go").disabled = $("file").disabled = $("snap").disabled = false;
+  controls.forEach(id => $(id).disabled = false);
 });
 </script>
 </body>
