@@ -16,6 +16,8 @@
   img{display:block;max-width:100%;margin:12px auto 0;border-radius:8px}
   small{color:#666}
   a{color:#7a2e1f}
+  .saved{border-top:1px solid #eee;padding-top:12px;margin-top:12px}
+  .saved img{width:120px;margin:0 0 8px}
   p{line-height:1.5}
 </style>
 </head>
@@ -38,6 +40,12 @@
   </div>
 
   <div class="card" id="result" hidden></div>
+
+  <section class="card">
+    <h2>My saved artworks</h2>
+    <small>Saved only in this browser. Clearing site data deletes them.</small>
+    <div id="saved"></div>
+  </section>
 </main>
 
 <script>
@@ -149,11 +157,84 @@ async function verify(art) {
   return null;
 }
 
-function add(tag, text) {
+function add(tag, text, parent = $("result")) {
   const el = document.createElement(tag);
   el.textContent = text;
-  $("result").appendChild(el);
+  parent.appendChild(el);
   return el;
+}
+
+// Saved artworks live in this browser only
+function loadSaved() {
+  try {
+    const list = JSON.parse(localStorage.getItem("savedArt"));
+    return Array.isArray(list) ? list : [];
+  } catch { return []; }
+}
+
+function storeSaved(list) {
+  try { localStorage.setItem("savedArt", JSON.stringify(list)); return true; }
+  catch { return false; }
+}
+
+function thumbnail() {
+  const img = $("preview");
+  const scale = Math.min(1, 240 / Math.max(img.naturalWidth, img.naturalHeight));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(img.naturalWidth * scale);
+  canvas.height = Math.round(img.naturalHeight * scale);
+  canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL("image/jpeg", 0.8);
+}
+
+function renderSaved() {
+  const list = loadSaved();
+  $("saved").replaceChildren();
+  if (!list.length) add("p", "Nothing saved yet.", $("saved"));
+  for (const item of list) {
+    const box = add("div", "", $("saved"));
+    box.className = "saved";
+    const img = add("img", "", box);
+    img.src = item.image;
+    img.alt = item.title;
+    const details = add("details", "", box);
+    add("summary", item.title + (item.artist ? " by " + item.artist : ""), details);
+    add("p", item.museumLine, details);
+    add("p", item.history, details);
+    add("small", "History written by AI. It can be wrong.", details);
+    if (item.url) {
+      const link = add("a", "Wikipedia article", add("p", "", details));
+      link.href = item.url;
+      link.target = "_blank";
+      link.rel = "noopener";
+    }
+    add("button", "Remove", box).addEventListener("click", () => {
+      storeSaved(loadSaved().filter(x => x.id !== item.id));
+      renderSaved();
+    });
+  }
+}
+
+function addSaveButton(art, found) {
+  const museumLine = found?.museums.length
+    ? "Museum or collection: " + found.museums.join("; ")
+    : "Museum (AI guess, not verified): " + ([art.museum, art.city].filter(Boolean).join(", ") || "Unknown");
+  const button = add("button", "Save artwork");
+  button.addEventListener("click", () => {
+    const list = loadSaved();
+    const same = x => x.title === art.title && x.artist === art.artist;
+    if (!list.some(same)) {
+      list.unshift({ id: Date.now(), title: art.title, artist: art.artist, museumLine,
+        history: art.history, url: found?.url || "", image: thumbnail() });
+      if (!storeSaved(list)) {
+        button.textContent = "Couldn't save: browser storage is full or blocked";
+        return;
+      }
+      renderSaved();
+    }
+    button.textContent = "Saved";
+    button.disabled = true;
+  });
 }
 
 function show(art, found) {
@@ -185,7 +266,10 @@ function show(art, found) {
     link.target = "_blank";
     link.rel = "noopener";
   }
+  addSaveButton(art, found);
 }
+
+renderSaved();
 
 $("go").addEventListener("click", async () => {
   const key = $("key").value.trim();

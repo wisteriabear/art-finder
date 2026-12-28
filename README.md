@@ -18,6 +18,9 @@ Create a key at https://aistudio.google.com/api-keys and paste it into the site'
 - Wikipedia and Wikidata are checked for a matching title and artist, to confirm the museum.
 - If there is no match, the museum is labeled as an unverified guess.
 
+## Saved artworks
+Press **Save artwork** to keep a result. Saves stay in that browser only and don't sync between devices.
+
 ## Limits
 - Free Gemini use has rate limits, and Google may use uploads to improve its products.
 - Lesser-known works may not be recognized or may be misidentified.
