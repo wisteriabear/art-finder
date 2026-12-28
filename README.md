@@ -1,0 +1,23 @@
+# Art Finder
+
+Upload a photo of an artwork to see its title, artist, museum and history.
+
+## Put it online with GitHub Pages
+1. Sign in at github.com and create a **public** repository, for example `art-finder`.
+2. Choose **Add file > Upload files**, add `index.html` and `README.md`, then commit.
+3. Go to **Settings > Pages**. Under **Build and deployment**, pick **Deploy from a branch**, then `main` and `/ (root)`. Save.
+4. After a few minutes your site is at `https://YOUR-USERNAME.github.io/art-finder/`.
+
+## Add your key
+Create a key at https://aistudio.google.com/api-keys and paste it into the site's Setup box.
+
+**Never put your key in the code or commit it to GitHub.** Anyone could copy it.
+
+## How it works
+- Google Gemini looks at the photo and suggests the artwork.
+- Wikipedia and Wikidata are checked for a matching title and artist, to confirm the museum.
+- If there is no match, the museum is labeled as an unverified guess.
+
+## Limits
+- Free Gemini use has rate limits, and Google may use uploads to improve its products.
+- Lesser-known works may not be recognized or may be misidentified.

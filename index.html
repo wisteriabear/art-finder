@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Art Finder</title>
+<style>
+  body{margin:0;font-family:Georgia,serif;background:#f7f4ee;color:#222}
+  main{max-width:640px;margin:0 auto;padding:24px 16px}
+  h1{margin:0 0 4px}
+  .card{background:#fff;border:1px solid #ddd5c5;border-radius:12px;padding:16px;margin-top:16px}
+  input,button{font:inherit;box-sizing:border-box;width:100%;margin-top:8px}
+  input{padding:10px;border:1px solid #bbb;border-radius:8px;background:#fff}
+  button{padding:12px;border:0;border-radius:8px;background:#7a2e1f;color:#fff;cursor:pointer}
+  button:disabled{opacity:.5;cursor:default}
+  img{display:block;max-width:100%;margin:12px auto 0;border-radius:8px}
+  small{color:#666}
+  a{color:#7a2e1f}
+  p{line-height:1.5}
+</style>
+</head>
+<body>
+<main>
+  <h1>Art Finder</h1>
+  <p>Upload a photo of an artwork to learn what it is, which museum holds it, and its story.</p>
+
+  <details class="card" id="setup">
+    <summary>Setup: add your free Gemini API key</summary>
+    <p><small>Get a key at <a href="https://aistudio.google.com/api-keys" target="_blank" rel="noopener">Google AI Studio</a>. It is saved only in this browser. On the free tier, Google may use what you upload to improve its products.</small></p>
+    <input id="key" type="password" placeholder="Paste your API key" autocomplete="off">
+  </details>
+
+  <div class="card">
+    <input id="file" type="file" accept="image/*">
+    <img id="preview" alt="Your photo" hidden>
+    <button id="go" disabled>Identify artwork</button>
+    <p id="status" role="status"></p>
+  </div>
+
+  <div class="card" id="result" hidden></div>
+</main>
+
+<script>
+const MODELS = ["gemini-3.8-flash", "gemini-3.5-flash-lite"]; // second one is the backup
+const $ = id => document.getElementById(id);
+let imageData = null;
+
+try { $("key").value = localStorage.getItem("geminiKey") || ""; } catch {}
+if (!$("key").value) $("setup").open = true;
+$("key").addEventListener("input", () => {
+  try { localStorage.setItem("geminiKey", $("key").value.trim()); } catch {}
+});
+
+// Shrink the photo before sending it
+$("file").addEventListener("change", async () => {
+  const file = $("file").files[0];
+  imageData = null;
+  $("go").disabled = true;
+  $("result").hidden = true;
+  $("preview").hidden = true;
+  if (!file) return;
+  try {
+    const bmp = await createImageBitmap(file);
+    const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(bmp.width * scale);
+    canvas.height = Math.round(bmp.height * scale);
+    canvas.getContext("2d").drawImage(bmp, 0, 0, canvas.width, canvas.height);
+    const url = canvas.toDataURL("image/jpeg", 0.85);
+    imageData = url.split(",")[1];
+    $("preview").src = url;
+    $("preview").hidden = false;
+    $("go").disabled = false;
+    $("status").textContent = "";
+  } catch {
+    $("status").textContent = "Couldn't open that image. Try a JPG or PNG.";
+  }
+});
+
+async function askGemini(key) {
+  const prompt = `Identify the artwork in this photo. Reply with JSON only:
+{"identified": boolean, "title": string, "artist": string, "year": string, "museum": string, "city": string, "history": string, "confidence": "high"|"medium"|"low"}
+"history" is 4 to 6 sentences. If you do not recognize the specific work, set identified to false and use "history" to describe the style and likely period. Never guess a museum you are unsure of; use "".`;
+
+  let lastError;
+  for (const model of MODELS) {
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+      body: JSON.stringify({
+        contents: [{ parts: [{ inline_data: { mime_type: "image/jpeg", data: imageData } }, { text: prompt }] }],
+        generationConfig: { responseMimeType: "application/json" }
+      })
+    });
+    const body = await res.json();
+    if (res.ok) {
+      const text = (body.candidates?.[0]?.content?.parts || [])
+        .filter(p => !p.thought).map(p => p.text || "").join("");
+      if (!text) throw new Error("No answer came back. Try another photo.");
+      return JSON.parse(text);
+    }
+    lastError = new Error(body.error?.message || "Request failed");
+    if (![404, 429, 500, 503].includes(res.status)) break;
+  }
+  throw lastError;
+}
+
+// Check the guess against Wikipedia and Wikidata (free, no key needed)
+async function wiki(host, params) {
+  const query = new URLSearchParams({ ...params, format: "json", origin: "*" });
+  const res = await fetch(`https://${host}/w/api.php?${query}`);
+  if (!res.ok) throw new Error("Lookup failed");
+  return res.json();
+}
+
+const plain = s => (s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
+async function entities(ids, props) {
+  const data = await wiki("www.wikidata.org", { action: "wbgetentities", ids: ids.join("|"), props, languages: "en" });
+  return data.entities || {};
+}
+
+const claimIds = (entity, prop) =>
+  (entity?.claims?.[prop] || []).map(c => c.mainsnak?.datavalue?.value?.id).filter(Boolean);
+
+async function verify(art) {
+  const search = await wiki("en.wikipedia.org", {
+    action: "query", generator: "search", gsrsearch: `${art.title} ${art.artist}`,
+    gsrlimit: "5", prop: "pageprops|extracts|info", exintro: "1", explaintext: "1", inprop: "url"
+  });
+  const pages = Object.values(search.query?.pages || {}).sort((a, b) => a.index - b.index);
+  for (const page of pages) {
+    const id = page.pageprops?.wikibase_item;
+    if (!id) continue;
+    // The page must be about a work with the same title and artist
+    const name = plain(page.title.replace(/ \(.*\)$/, ""));
+    const title = plain(art.title);
+    if (!name || !(title.includes(name) || name.includes(title))) continue;
+    const item = (await entities([id], "claims"))[id];
+    const creators = claimIds(item, "P170");   // creator
+    const holders = claimIds(item, "P195");    // collection
+    if (!creators.length || !holders.length) continue;
+    const labels = await entities([...creators, ...holders].slice(0, 50), "labels");
+    const label = q => labels[q]?.labels?.en?.value || "";
+    const surname = plain(art.artist).split(" ").pop();
+    if (!creators.some(q => plain(label(q)).includes(surname))) continue;
+    return { museums: holders.map(label).filter(Boolean), summary: page.extract, url: page.fullurl };
+  }
+  return null;
+}
+
+function add(tag, text) {
+  const el = document.createElement(tag);
+  el.textContent = text;
+  $("result").appendChild(el);
+  return el;
+}
+
+function show(art, found) {
+  $("result").replaceChildren();
+  $("result").hidden = false;
+  if (!art.identified) {
+    add("h2", "Not a work I can pin down");
+    add("p", art.history);
+    return;
+  }
+  add("h2", art.title);
+  add("p", [art.artist, art.year].filter(Boolean).join(", "));
+  if (found?.museums.length) {
+    add("h3", "Museum or collection");
+    add("p", found.museums.join("; "));
+    add("small", "Listed in Wikidata for this title and artist.");
+  } else {
+    add("h3", "Museum (AI guess, not verified)");
+    add("p", [art.museum, art.city].filter(Boolean).join(", ") || "Unknown");
+  }
+  add("h3", "History");
+  add("p", art.history);
+  add("small", `Written by AI (confidence: ${art.confidence}). It can be wrong.`);
+  if (found?.summary) {
+    add("h3", "From Wikipedia");
+    add("p", found.summary.split("\n")[0]);
+    const link = add("a", "Read the full article");
+    link.href = found.url;
+    link.target = "_blank";
+    link.rel = "noopener";
+  }
+}
+
+$("go").addEventListener("click", async () => {
+  const key = $("key").value.trim();
+  if (!key) {
+    $("setup").open = true;
+    $("status").textContent = "Add your API key first.";
+    return;
+  }
+  $("go").disabled = $("file").disabled = true;
+  $("result").hidden = true;
+  $("status").textContent = "Looking closely…";
+  try {
+    const art = await askGemini(key);
+    let found = null;
+    if (art.identified) {
+      try { found = await verify(art); } catch {}
+    }
+    show(art, found);
+    $("status").textContent = "";
+  } catch (err) {
+    $("status").textContent = "Something went wrong: " + err.message;
+  }
+  $("go").disabled = $("file").disabled = false;
+});
+</script>
+</body>
+</html>
