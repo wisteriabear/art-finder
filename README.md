@@ -40,6 +40,9 @@ Limits are 10 photos per visitor and 200 in total per day (days start at 00:00 U
 ## Label scanning
 Add a photo of the museum label, alone or with the artwork. Fill the frame with the label and avoid glare.
 
+## Fixing a wrong answer
+Open **Is this wrong?** under a result, type the right title or artist and choose **Look it up again**. It counts as another lookup toward any limits. If you had just saved the wrong answer, that save is removed.
+
 ## Saved artworks
 Press **Save artwork** to keep a result. Saves stay in that browser only and don't sync between devices.
 
